@@ -1,0 +1,59 @@
+name: 云端编译发布安卓 APK
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: 检出源码
+        uses: actions/checkout@v4
+
+      - name: 配置 JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: 配置 Gradle 8.9
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: 生成正式签名密钥库
+        run: |
+          keytool -genkeypair -v             -keystore release.keystore             -alias releasekey             -keyalg RSA             -keysize 2048             -validity 10000             -storepass githubforksync123             -keypass githubforksync123             -dname "CN=GitHubForkSync, OU=Mobile, O=GQZ, L=Jinan, ST=Shandong, C=CN"
+
+      - name: 编译签名版 Release APK
+        run: gradle :app:assembleRelease --no-daemon
+
+      - name: 验证 APK 签名并重命名
+        run: |
+          APK_PATH="app/build/outputs/apk/release/app-release.apk"
+          ls -lh "$APK_PATH"
+          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name "apksigner" | sort -V | tail -n 1)
+          "$APKSIGNER" verify --verbose "$APK_PATH"
+          cp "$APK_PATH" GitHubForkSync-v1.0.0.apk
+
+      - name: 上传构建产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: GitHubForkSync-v1.0.0-apk
+          path: GitHubForkSync-v1.0.0.apk
+
+      - name: 发布到 GitHub Releases
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="v1.0.0"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" GitHubForkSync-v1.0.0.apk --clobber
+          else
+            gh release create "$TAG" GitHubForkSync-v1.0.0.apk               --title "GitHub 自动同步助手 v1.0.0"               --notes "简体中文安卓 APK：输入任意 GitHub 项目网址，一键自动 Fork 并创建定时同步上游的 GitHub Actions 工作流。"
+          fi
