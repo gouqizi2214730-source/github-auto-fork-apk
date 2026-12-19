@@ -35,17 +35,27 @@ object WorkflowGenerator {
         } else {
             """
           echo "当前模式：安全合并上游更新"
-          git fetch upstream "$defaultBranch"
-          if git merge --ff-only "upstream/$defaultBranch"; then
-            git push origin "$defaultBranch"
-            echo "已通过快进方式成功同步上游最新提交。"
-          elif git merge --no-edit --allow-unrelated-histories "upstream/$defaultBranch"; then
-            git push origin "$defaultBranch"
+          BRANCH="$defaultBranch"
+          PARENT_BRANCH="$defaultBranch"
+          PARENT_REPO="$upstreamOwner/$upstreamRepo"
+          BEFORE_SHA=${'$'}(git rev-parse HEAD)
+          git fetch upstream "${'$'}PARENT_BRANCH"
+          if git merge --no-edit "upstream/${'$'}PARENT_BRANCH" && git push origin "HEAD:${'$'}{BRANCH}"; then
             echo "已成功合并并推送上游最新提交。"
-          else
-            echo "合并出现冲突，已停止推送。如需覆盖本地修改，请在手机端重新配置并开启强制对齐模式。"
-            exit 1
+            exit 0
           fi
+          echo "常规合并或推送失败，改用 squash 并保留本地 .github/workflows 目录"
+          git merge --abort || true
+          git reset --hard "${'$'}BEFORE_SHA"
+          git merge -X theirs --squash "upstream/${'$'}PARENT_BRANCH"
+          git rm -rf --ignore-unmatch .github/workflows >/dev/null 2>&1 || true
+          git checkout "${'$'}BEFORE_SHA" -- .github/workflows 2>/dev/null || true
+          if git diff --cached --quiet; then
+            echo "上游非工作流代码已是最新，无需提交"
+            exit 0
+          fi
+          git commit -m "chore(sync): auto-sync upstream ${'$'}{PARENT_REPO}@${'$'}{PARENT_BRANCH} (skip .github/workflows)"
+          git push origin "HEAD:${'$'}{BRANCH}"        
             """.trimIndent()
         }
 
